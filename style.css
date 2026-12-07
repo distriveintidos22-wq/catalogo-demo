@@ -1,19 +1,20 @@
-/* Catálogo Demo — mobile-first, high contrast, warm wholesale look */
+/* Catálogo Distribuidora 22 — mobile-first, navy + orange brand */
 :root {
-  --bg: #f3eee4;
-  --bg-2: #eae3d6;
+  --bg: #f3eee8;
+  --bg-2: #ebe4da;
   --surface: #fffdf8;
   --ink: #1a1713;
   --ink-soft: #5a544a;
   --line: #d9d0c2;
-  --brand: #1a4f35;
-  --brand-deep: #0f3322;
-  --brand-soft: #e4efe8;
-  --accent: #b4451d;
-  --accent-soft: #fbe8e0;
+  --brand: #01244C;
+  --brand-deep: #011833;
+  --brand-soft: #e6ecf2;
+  --accent: #FE5B00;
+  --accent-price: #C44700;
+  --accent-soft: #ffe8da;
   --danger: #8a1f1f;
   --danger-soft: #f8e6e6;
-  --shadow: 0 10px 28px rgba(26, 23, 19, 0.08);
+  --shadow: 0 10px 28px rgba(1, 24, 51, 0.08);
   --radius: 16px;
   --font: "Outfit", "Segoe UI", Roboto, sans-serif;
   --serif: "Fraunces", "Iowan Old Style", Georgia, serif;
@@ -27,7 +28,7 @@ body {
   font-family: var(--font);
   color: var(--ink);
   background:
-    radial-gradient(1200px 400px at 10% -10%, #e7efe8 0%, transparent 50%),
+    radial-gradient(1200px 400px at 10% -10%, #e8eef4 0%, transparent 50%),
     var(--bg);
   line-height: 1.45;
   min-height: 100vh;
@@ -58,7 +59,8 @@ body {
   z-index: 8;
   background: color-mix(in srgb, var(--bg) 88%, white);
   backdrop-filter: blur(10px);
-  border-bottom: 1px solid var(--line);
+  border-bottom: 3px solid var(--brand);
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 .topbar-inner,
@@ -80,9 +82,13 @@ body {
   padding: 14px 0 8px;
 }
 
-.brand { display: flex; align-items: flex-start; gap: 12px; min-width: 0; grid-area: brand; }
-.brand-mark { margin-top: 2px; }
-.brand-mark { color: var(--brand); flex: 0 0 auto; }
+.brand { display: flex; align-items: center; gap: 12px; min-width: 0; grid-area: brand; }
+.brand-logo {
+  height: 56px;
+  width: auto;
+  flex: 0 0 auto;
+  display: block;
+}
 .brand h1 {
   font-family: var(--serif);
   font-size: clamp(1.25rem, 4vw, 1.7rem);
@@ -279,7 +285,7 @@ body {
   font-size: 1.2rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: var(--brand-deep);
+  color: var(--accent-price);
 }
 .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
 .badge {
@@ -313,7 +319,19 @@ body {
   font-size: 0.9rem;
 }
 .foot-inner p { margin: 0 0 6px; }
-.foot-name { font-family: var(--serif); font-size: 1.15rem; font-weight: 650; }
+.foot-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.foot-logo {
+  height: 44px;
+  width: auto;
+  display: block;
+  flex: 0 0 auto;
+}
+.foot-name { font-family: var(--serif); font-size: 1.15rem; font-weight: 650; margin: 0 !important; }
 .foot-wa {
   color: var(--brand-deep);
   font-weight: 600;
@@ -332,15 +350,20 @@ body {
     align-items: start;
   }
   .updated { text-align: left; }
+  .brand-logo { height: 52px; }
+  .brand h1 { font-size: 1.12rem; }
+  .brand { gap: 10px; }
 }
 
 @media (min-width: 720px) {
+  .brand-logo { height: 80px; }
   .filters { grid-template-columns: 1fr 1fr 1fr auto; align-items: end; }
   .toggle { grid-column: auto; padding-bottom: 8px; }
   .grid { grid-template-columns: repeat(2, 1fr); }
 }
 
 @media (min-width: 1024px) {
+  .brand-logo { height: 88px; }
   .grid { grid-template-columns: repeat(3, 1fr); }
   .card { grid-template-columns: 96px 1fr; }
   .card-photo { width: 96px; height: 96px; }

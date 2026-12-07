@@ -2,14 +2,15 @@
  * Productos: planilla "LISTA DE PRECIOS MAYORISTA 22" (Google Sheets, compartida con "cualquiera con el enlace").
  *   Se lee con el endpoint /export?format=csv (valores tal cual, incluidos los títulos de rubro;
  *   el endpoint gviz descarta esos títulos porque la columna de códigos es numérica).
- *   La planilla tiene dos bloques lado a lado: código, descripción, precio mayorista
- *   (columnas B-C-D y G-H-I) y, a la derecha de cada precio, el precio minorista (E y J).
+ *   La planilla tiene dos bloques lado a lado (columnas B-C-D y G-H-I): código, descripción y precio.
  *   Una fila con solo texto en la columna del código es un título de rubro (Fiambres, Quesos, ...).
- *   Si en la fila de rubro aparece un texto como "Minorista" en la columna de ese precio, se ignora.
+ *   El precio mayorista sale de la pestaña "Hoja 1" (gid=0). El minorista, de "Precios minoristas",
+ *   con el mismo armado; se empareja por la misma celda y, si no, por código.
  * Negocio: pestaña "Negocio" de la planilla anterior.
  * Si la planilla no responde se usan los archivos locales (productos.csv / negocio.csv).
  */
 const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1EsS-QtIC9zFykkjClvFXfwsnRw1f-X1kCf6krQzsW0w/export?format=csv&gid=0";
+const SHEET_MINORISTA_CSV_URL = "https://docs.google.com/spreadsheets/d/1EsS-QtIC9zFykkjClvFXfwsnRw1f-X1kCf6krQzsW0w/export?format=csv&gid=1826029664";
 const SHEET_NEGOCIO_CSV_URL = "https://docs.google.com/spreadsheets/d/1OA-szh_6LR38sl342Am9U78bmAGlhyboYBBvQdVMezU/gviz/tq?tqx=out:csv&sheet=Negocio&headers=1";
 
 const REFRESH_MS = 60_000;
@@ -216,20 +217,18 @@ function timeAgo(date) {
 }
 
 /* ---------- load ---------- */
-/* Lee la planilla de precios: recorre TODAS las filas y todas las columnas buscando
- *   - producto: código (con algún dígito) + descripción + precio mayorista, y el minorista en la celda siguiente,
- *   - título de rubro: texto suelto con las dos celdas siguientes vacías (se ignora texto tipo "Minorista" a la derecha).
- * El rubro vigente se guarda por columna de código, así soporta cualquier cantidad de bloques
- * y que el dueño agregue, borre o mueva filas. Se ignoran filas vacías. Un producto se oculta
- * solo si el mayorista y el minorista están en 0 o vacíos. */
+/* Lee una pestaña con el armado de la lista de precios: recorre TODAS las filas y columnas.
+ *   - producto: código (con algún dígito) + descripción + precio (en la celda siguiente),
+ *   - título de rubro: texto suelto con las dos celdas siguientes vacías.
+ * El rubro vigente se guarda por columna de código. Se incluyen filas con precio 0 o vacío
+ * para poder cruzarlas después con la otra pestaña. */
 const CODE_RE = /^(?=.*\d)[A-Za-z0-9._-]{1,14}$/;
 
-function parseProductSheet(text) {
+function parsePriceList(text) {
   const rows = parseCSV(text);
-  const currentRubro = new Map(); // columna del código -> rubro vigente
+  const currentRubro = new Map();
   const rubroOrder = [];
-  const products = [];
-  const skipped = [];
+  const items = [];
   const addRubro = (name) => {
     if (name && !rubroOrder.includes(name)) rubroOrder.push(name);
   };
@@ -242,41 +241,78 @@ function parseProductSheet(text) {
       const b = cells[j + 1] || "";
       const c = cells[j + 2] || "";
       if (CODE_RE.test(a) && b) {
-        const mayorista = parseSheetPrice(c);
-        const minorista = parseSheetPrice(cells[j + 3] || "");
-        const mayOk = Number.isFinite(mayorista) && mayorista > 0;
-        const minOk = Number.isFinite(minorista) && minorista > 0;
-        if (mayOk || minOk) {
-          const rubro = currentRubro.get(j) || "Otros";
-          addRubro(rubro);
-          products.push({
-            Codigo: a,
-            Producto: b,
-            Marca: "",
-            Rubro: rubro,
-            Categoria: "",
-            Precio_Mayorista: mayOk ? mayorista : NaN,
-            Precio_Minorista: minOk ? minorista : NaN,
-            Stock: "Sí",
-            Oferta: "No",
-            Foto: `fotos/${encodeURIComponent(a)}.jpg`,
-          });
-        } else {
-          skipped.push({ fila: r + 1, codigo: a, producto: b, mayorista: c, minorista: cells[j + 3] || "" });
-        }
-        j += 4;
+        const price = parseSheetPrice(c);
+        const rubro = currentRubro.get(j) || "Otros";
+        addRubro(rubro);
+        items.push({ row: r, col: j, Codigo: a, Producto: b, Precio: price, Rubro: rubro });
+        j += 3;
         continue;
       }
       if (!CODE_RE.test(a) && !b && !c && !Number.isFinite(parseSheetPrice(a))) {
         currentRubro.set(j, a);
         addRubro(a);
-        j += 4; // saltea una etiqueta "Minorista" en la columna siguiente, si está
+        j += 3;
         continue;
       }
       j += 1;
     }
   }
-  return { products, rubroOrder, skipped };
+  return { items, rubroOrder };
+}
+
+/* Cruza mayorista y minorista: primero por la misma celda (misma fila y columna),
+ * si no por código + nombre, y al final por código si es único. Un producto se oculta
+ * solo si ambos precios están en 0 o vacíos. */
+function mergePriceLists(mayorista, minorista) {
+  const byPos = new Map();
+  const byCode = new Map();
+  const byCodeName = new Map();
+  for (const it of minorista.items || []) {
+    byPos.set(`${it.row}:${it.col}`, it);
+    if (!byCode.has(it.Codigo)) byCode.set(it.Codigo, []);
+    byCode.get(it.Codigo).push(it);
+    byCodeName.set(`${it.Codigo}|${fold(it.Producto)}`, it);
+  }
+  const products = [];
+  const skipped = [];
+  const priceOk = (n) => Number.isFinite(n) && n > 0;
+  for (const m of mayorista.items || []) {
+    let minPrice = NaN;
+    const atPos = byPos.get(`${m.row}:${m.col}`);
+    if (atPos && atPos.Codigo === m.Codigo) {
+      minPrice = atPos.Precio;
+    } else {
+      const named = byCodeName.get(`${m.Codigo}|${fold(m.Producto)}`);
+      if (named) minPrice = named.Precio;
+      else {
+        const same = (byCode.get(m.Codigo) || []).filter((x) => priceOk(x.Precio));
+        if (same.length === 1) minPrice = same[0].Precio;
+      }
+    }
+    const mayOk = priceOk(m.Precio);
+    const minOk = priceOk(minPrice);
+    if (mayOk || minOk) {
+      products.push({
+        Codigo: m.Codigo,
+        Producto: m.Producto,
+        Marca: "",
+        Rubro: m.Rubro,
+        Categoria: "",
+        Precio_Mayorista: mayOk ? m.Precio : NaN,
+        Precio_Minorista: minOk ? minPrice : NaN,
+        Stock: "Sí",
+        Oferta: "No",
+        Foto: `fotos/${encodeURIComponent(m.Codigo)}.jpg`,
+      });
+    } else {
+      skipped.push({ fila: m.row + 1, codigo: m.Codigo, producto: m.Producto });
+    }
+  }
+  return { products, rubroOrder: mayorista.rubroOrder || [], skipped };
+}
+
+function parseProductSheet(text) {
+  return mergePriceLists(parsePriceList(text), { items: [] });
 }
 
 function parseNegocio(text) {
@@ -312,11 +348,14 @@ function parseNegocio(text) {
 async function loadAll() {
   const status = document.getElementById("status");
   try {
-    const [prod, nego] = await Promise.all([
+    const [prod, nego, mino] = await Promise.all([
       fetchCSV(SHEET_CSV_URL, "productos.csv"),
       fetchCSV(SHEET_NEGOCIO_CSV_URL, "negocio.csv"),
+      fetchCSV(SHEET_MINORISTA_CSV_URL, "precios-minoristas.csv").catch(() => ({ text: "", source: "none" })),
     ]);
-    const { products, rubroOrder } = parseProductSheet(prod.text);
+    const mayoristaList = parsePriceList(prod.text);
+    const minoristaList = mino && mino.text ? parsePriceList(mino.text) : { items: [] };
+    const { products, rubroOrder } = mergePriceLists(mayoristaList, minoristaList);
     if (!products.length) throw new Error("La planilla de productos está vacía.");
     const negocio = parseNegocio(nego.text);
     state.products = products;

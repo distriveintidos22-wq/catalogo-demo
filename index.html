@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,650&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="icon" type="image/png" sizes="64x64" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <link rel="stylesheet" href="style.css?v=202612070939">
+  <link rel="stylesheet" href="style.css?v=202612070945">
 </head>
 <body>
   <a class="skip" href="#catalogo">Ir al catálogo</a>
@@ -26,6 +26,14 @@
       </div>
 
       <p id="actualizado" class="updated" aria-live="polite">Cargando catálogo…</p>
+    </div>
+
+    <div class="list-bar" hidden>
+      <p class="list-label" id="label-lista">Lista</p>
+      <div class="list-pills" role="radiogroup" aria-labelledby="label-lista">
+        <button type="button" class="list-pill" role="radio" aria-checked="true" data-list="minorista" id="lista-minorista">Minorista</button>
+        <button type="button" class="list-pill" role="radio" aria-checked="false" data-list="mayorista" id="lista-mayorista">Mayorista</button>
+      </div>
     </div>
   </header>
 
@@ -82,6 +90,6 @@
     </div>
   </footer>
 
-  <script src="app.js?v=202612070939"></script>
+  <script src="app.js?v=202612070945"></script>
 </body>
 </html>

@@ -2,8 +2,10 @@
  * Productos: planilla "LISTA DE PRECIOS MAYORISTA 22" (Google Sheets, compartida con "cualquiera con el enlace").
  *   Se lee con el endpoint /export?format=csv (valores tal cual, incluidos los títulos de rubro;
  *   el endpoint gviz descarta esos títulos porque la columna de códigos es numérica).
- *   La planilla tiene dos bloques lado a lado (columnas B-C-D y G-H-I): código, descripción, precio.
+ *   La planilla tiene dos bloques lado a lado: código, descripción, precio mayorista
+ *   (columnas B-C-D y G-H-I) y, a la derecha de cada precio, el precio minorista (E y J).
  *   Una fila con solo texto en la columna del código es un título de rubro (Fiambres, Quesos, ...).
+ *   Si en la fila de rubro aparece un texto como "Minorista" en la columna de ese precio, se ignora.
  * Negocio: pestaña "Negocio" de la planilla anterior.
  * Si la planilla no responde se usan los archivos locales (productos.csv / negocio.csv).
  */
@@ -11,10 +13,18 @@ const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1EsS-QtIC9zFykkjCl
 const SHEET_NEGOCIO_CSV_URL = "https://docs.google.com/spreadsheets/d/1OA-szh_6LR38sl342Am9U78bmAGlhyboYBBvQdVMezU/gviz/tq?tqx=out:csv&sheet=Negocio&headers=1";
 
 const REFRESH_MS = 60_000;
+const STORAGE_LIST = "catalogoDemo.lista";
+
+const LISTS = {
+  minorista: { label: "Minorista", priceKey: "Precio_Minorista" },
+  mayorista: { label: "Mayorista", priceKey: "Precio_Mayorista" },
+};
 
 const state = {
   products: [],
   negocio: {},
+  list: "minorista",
+  hasMinorista: false,
   rubroOrder: [],
   query: "",
   marca: "",
@@ -207,10 +217,11 @@ function timeAgo(date) {
 
 /* ---------- load ---------- */
 /* Lee la planilla de precios: recorre TODAS las filas y todas las columnas buscando
- *   - producto: código (con algún dígito) + descripción + precio,
- *   - título de rubro: texto suelto con las dos celdas siguientes vacías.
+ *   - producto: código (con algún dígito) + descripción + precio mayorista, y el minorista en la celda siguiente,
+ *   - título de rubro: texto suelto con las dos celdas siguientes vacías (se ignora texto tipo "Minorista" a la derecha).
  * El rubro vigente se guarda por columna de código, así soporta cualquier cantidad de bloques
- * y que el dueño agregue, borre o mueva filas. Se ignoran filas vacías y precios 0 o vacíos. */
+ * y que el dueño agregue, borre o mueva filas. Se ignoran filas vacías. Un producto se oculta
+ * solo si el mayorista y el minorista están en 0 o vacíos. */
 const CODE_RE = /^(?=.*\d)[A-Za-z0-9._-]{1,14}$/;
 
 function parseProductSheet(text) {
@@ -231,8 +242,11 @@ function parseProductSheet(text) {
       const b = cells[j + 1] || "";
       const c = cells[j + 2] || "";
       if (CODE_RE.test(a) && b) {
-        const price = parseSheetPrice(c);
-        if (Number.isFinite(price) && price > 0) {
+        const mayorista = parseSheetPrice(c);
+        const minorista = parseSheetPrice(cells[j + 3] || "");
+        const mayOk = Number.isFinite(mayorista) && mayorista > 0;
+        const minOk = Number.isFinite(minorista) && minorista > 0;
+        if (mayOk || minOk) {
           const rubro = currentRubro.get(j) || "Otros";
           addRubro(rubro);
           products.push({
@@ -241,21 +255,22 @@ function parseProductSheet(text) {
             Marca: "",
             Rubro: rubro,
             Categoria: "",
-            Precio: price,
+            Precio_Mayorista: mayOk ? mayorista : NaN,
+            Precio_Minorista: minOk ? minorista : NaN,
             Stock: "Sí",
             Oferta: "No",
             Foto: `fotos/${encodeURIComponent(a)}.jpg`,
           });
         } else {
-          skipped.push({ fila: r + 1, codigo: a, producto: b, precio: c });
+          skipped.push({ fila: r + 1, codigo: a, producto: b, mayorista: c, minorista: cells[j + 3] || "" });
         }
-        j += 3;
+        j += 4;
         continue;
       }
       if (!CODE_RE.test(a) && !b && !c && !Number.isFinite(parseSheetPrice(a))) {
         currentRubro.set(j, a);
         addRubro(a);
-        j += 3;
+        j += 4; // saltea una etiqueta "Minorista" en la columna siguiente, si está
         continue;
       }
       j += 1;
@@ -307,10 +322,12 @@ async function loadAll() {
     state.products = products;
     state.rubroOrder = rubroOrder;
     state.negocio = negocio;
+    state.hasMinorista = products.some((p) => Number.isFinite(p.Precio_Minorista) && p.Precio_Minorista > 0);
     state.lastLoadedAt = Date.now();
     state.loadError = "";
     state.source = prod.source;
     renderNegocio();
+    syncListBar();
     fillFilters();
     renderCatalog();
     tickUpdated();
@@ -489,7 +506,7 @@ function renderCard(p) {
       <h3 class="card-name">${escapeHTML(p.Producto)}</h3>
       <p class="card-meta">${escapeHTML([p.Marca, p.Codigo].filter(Boolean).join(" · "))}</p>
       <div class="badges">${badges}</div>
-      <p class="card-price">${formatPrice(p.Precio)}</p>
+      <p class="card-price">${formatPrice(currentPrice(p))}</p>
     </div>
   </article>`;
 }
@@ -533,14 +550,53 @@ function tickUpdated() {
   el.textContent = timeAgo(state.lastLoadedAt);
 }
 
+function currentPrice(product) {
+  if (state.hasMinorista && state.list === "minorista") {
+    const v = product.Precio_Minorista;
+    if (Number.isFinite(v) && v > 0) return v;
+  }
+  return product.Precio_Mayorista;
+}
+
+function loadList() {
+  try {
+    const saved = localStorage.getItem(STORAGE_LIST);
+    state.list = saved && LISTS[saved] ? saved : "minorista";
+  } catch {
+    state.list = "minorista";
+  }
+}
+
+function saveList() {
+  try { localStorage.setItem(STORAGE_LIST, state.list); } catch {}
+}
+
+function setList(list) {
+  if (!LISTS[list]) return;
+  state.list = list;
+  saveList();
+  syncListBar();
+  renderCatalog();
+}
+
+function syncListBar() {
+  const bar = document.querySelector(".list-bar");
+  if (!bar) return;
+  bar.hidden = !state.hasMinorista;
+  const shown = state.hasMinorista ? state.list : "mayorista";
+  document.querySelectorAll(".list-pill").forEach((btn) => {
+    btn.setAttribute("aria-checked", String(btn.dataset.list === shown));
+  });
+}
+
 /* ---------- init ---------- */
 function init() {
+  loadList();
   try {
-    // claves de versiones anteriores (carrito, sucursal, lista Minorista/Mayorista)
     localStorage.removeItem("catalogoDemo.carrito");
     localStorage.removeItem("catalogoDemo.sucursal");
-    localStorage.removeItem("catalogoDemo.lista");
   } catch {}
+  syncListBar();
 
   document.getElementById("q").addEventListener("input", (e) => {
     state.query = e.target.value;
@@ -562,6 +618,9 @@ function init() {
   document.getElementById("solo-ofertas").addEventListener("change", (e) => {
     state.soloOfertas = e.target.checked;
     renderCatalog();
+  });
+  document.querySelectorAll(".list-pill").forEach((btn) => {
+    btn.addEventListener("click", () => setList(btn.dataset.list));
   });
 
   loadAll();

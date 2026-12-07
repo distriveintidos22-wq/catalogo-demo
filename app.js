@@ -1,22 +1,21 @@
-/* Catálogo Demo
- * Data source: a Google Sheet published/shared so it can be read as CSV.
- * Leave the URLs empty to load the local sample files (productos.csv / negocio.csv).
+/* Catálogo Distribuidora 22
+ * Productos: planilla "LISTA DE PRECIOS MAYORISTA 22" (Google Sheets, compartida con "cualquiera con el enlace").
+ *   Se lee con el endpoint /export?format=csv (valores tal cual, incluidos los títulos de rubro;
+ *   el endpoint gviz descarta esos títulos porque la columna de códigos es numérica).
+ *   La planilla tiene dos bloques lado a lado (columnas B-C-D y G-H-I): código, descripción, precio.
+ *   Una fila con solo texto en la columna del código es un título de rubro (Fiambres, Quesos, ...).
+ * Negocio: pestaña "Negocio" de la planilla anterior.
+ * Si la planilla no responde se usan los archivos locales (productos.csv / negocio.csv).
  */
-const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1OA-szh_6LR38sl342Am9U78bmAGlhyboYBBvQdVMezU/gviz/tq?tqx=out:csv&sheet=Productos&headers=1";
+const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1EsS-QtIC9zFykkjClvFXfwsnRw1f-X1kCf6krQzsW0w/export?format=csv&gid=0";
 const SHEET_NEGOCIO_CSV_URL = "https://docs.google.com/spreadsheets/d/1OA-szh_6LR38sl342Am9U78bmAGlhyboYBBvQdVMezU/gviz/tq?tqx=out:csv&sheet=Negocio&headers=1";
 
 const REFRESH_MS = 60_000;
-const STORAGE_LIST = "catalogoDemo.lista";
-
-const LISTS = {
-  minorista: { label: "Minorista", priceKey: "Precio_Minorista" },
-  mayorista: { label: "Mayorista", priceKey: "Precio_Mayorista" },
-};
 
 const state = {
   products: [],
   negocio: {},
-  list: "minorista",
+  rubroOrder: [],
   query: "",
   marca: "",
   rubro: "",
@@ -156,6 +155,20 @@ function parsePrice(raw) {
   return Number.isFinite(n) ? n : NaN;
 }
 
+/* Precios de la planilla: "13,380" = 13380 (coma de miles), "700", "2,439,360", "1.234,50". */
+function parseSheetPrice(raw) {
+  if (raw == null) return NaN;
+  let s = String(raw).trim().replace(/\$/g, "").replace(/\s/g, "");
+  if (!s) return NaN;
+  if (/^\d{1,3}(,\d{3})+$/.test(s)) s = s.replace(/,/g, "");           // 13,380 / 2,439,360
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");     // 13.380
+  else if (/^\d{1,3}(,\d{3})+\.\d+$/.test(s)) s = s.replace(/,/g, "");  // 13,380.50
+  else if (/^\d{1,3}(\.\d{3})+,\d+$/.test(s)) s = s.replace(/\./g, "").replace(",", "."); // 13.380,50
+  else if (/^\d+,\d{1,2}$/.test(s)) s = s.replace(",", ".");            // 12,5
+  const n = Number(s);
+  return Number.isFinite(n) ? n : NaN;
+}
+
 function formatPrice(value) {
   const n = typeof value === "number" ? value : parsePrice(value);
   if (!Number.isFinite(n)) return "—";
@@ -180,10 +193,6 @@ function uniqueSorted(values) {
   return [...seen.values()].sort((a, b) => a.localeCompare(b, "es-AR"));
 }
 
-function currentPrice(product) {
-  return parsePrice(product[LISTS[state.list].priceKey]);
-}
-
 function timeAgo(date) {
   if (!date) return "";
   const s = Math.max(0, Math.round((Date.now() - date) / 1000));
@@ -196,29 +205,63 @@ function timeAgo(date) {
   return h === 1 ? "Actualizado hace 1 h" : `Actualizado hace ${h} h`;
 }
 
-/* ---------- persistence ---------- */
-function loadList() {
-  const saved = localStorage.getItem(STORAGE_LIST);
-  state.list = saved && LISTS[saved] ? saved : "minorista";
-}
-
-function saveList() {
-  localStorage.setItem(STORAGE_LIST, state.list);
-}
 /* ---------- load ---------- */
-function normalizeProduct(row) {
-  return {
-    Codigo: row.Codigo || row.Código || row.codigo || "",
-    Producto: row.Producto || row.producto || "",
-    Marca: row.Marca || row.marca || "",
-    Rubro: row.Rubro || row.rubro || "",
-    Categoria: row.Categoria || row.Categoría || row.categoria || "",
-    Precio_Minorista: row.Precio_Minorista || row.Precio_Isidro_Casanova || row.PrecioMinorista || "",
-    Precio_Mayorista: row.Precio_Mayorista || row.Precio_Virrey_del_Pino || row.PrecioMayorista || "",
-    Stock: row.Stock || row.stock || "",
-    Oferta: row.Oferta || row.oferta || "",
-    Foto: row.Foto || row.foto || "",
+/* Lee la planilla de precios: recorre TODAS las filas y todas las columnas buscando
+ *   - producto: código (con algún dígito) + descripción + precio,
+ *   - título de rubro: texto suelto con las dos celdas siguientes vacías.
+ * El rubro vigente se guarda por columna de código, así soporta cualquier cantidad de bloques
+ * y que el dueño agregue, borre o mueva filas. Se ignoran filas vacías y precios 0 o vacíos. */
+const CODE_RE = /^(?=.*\d)[A-Za-z0-9._-]{1,14}$/;
+
+function parseProductSheet(text) {
+  const rows = parseCSV(text);
+  const currentRubro = new Map(); // columna del código -> rubro vigente
+  const rubroOrder = [];
+  const products = [];
+  const skipped = [];
+  const addRubro = (name) => {
+    if (name && !rubroOrder.includes(name)) rubroOrder.push(name);
   };
+  for (let r = 0; r < rows.length; r++) {
+    const cells = rows[r].map((c) => String(c == null ? "" : c).trim());
+    let j = 0;
+    while (j < cells.length) {
+      const a = cells[j];
+      if (!a) { j += 1; continue; }
+      const b = cells[j + 1] || "";
+      const c = cells[j + 2] || "";
+      if (CODE_RE.test(a) && b) {
+        const price = parseSheetPrice(c);
+        if (Number.isFinite(price) && price > 0) {
+          const rubro = currentRubro.get(j) || "Otros";
+          addRubro(rubro);
+          products.push({
+            Codigo: a,
+            Producto: b,
+            Marca: "",
+            Rubro: rubro,
+            Categoria: "",
+            Precio: price,
+            Stock: "Sí",
+            Oferta: "No",
+            Foto: `fotos/${encodeURIComponent(a)}.jpg`,
+          });
+        } else {
+          skipped.push({ fila: r + 1, codigo: a, producto: b, precio: c });
+        }
+        j += 3;
+        continue;
+      }
+      if (!CODE_RE.test(a) && !b && !c && !Number.isFinite(parseSheetPrice(a))) {
+        currentRubro.set(j, a);
+        addRubro(a);
+        j += 3;
+        continue;
+      }
+      j += 1;
+    }
+  }
+  return { products, rubroOrder, skipped };
 }
 
 function parseNegocio(text) {
@@ -258,12 +301,11 @@ async function loadAll() {
       fetchCSV(SHEET_CSV_URL, "productos.csv"),
       fetchCSV(SHEET_NEGOCIO_CSV_URL, "negocio.csv"),
     ]);
-    const products = csvToObjects(prod.text)
-      .map(normalizeProduct)
-      .filter((p) => p.Codigo || p.Producto);
+    const { products, rubroOrder } = parseProductSheet(prod.text);
     if (!products.length) throw new Error("La planilla de productos está vacía.");
     const negocio = parseNegocio(nego.text);
     state.products = products;
+    state.rubroOrder = rubroOrder;
     state.negocio = negocio;
     state.lastLoadedAt = Date.now();
     state.loadError = "";
@@ -306,7 +348,8 @@ function fillSelect(id, values, emptyLabel, current) {
 
 function fillFilters() {
   const marcas = uniqueSorted(state.products.map((p) => p.Marca));
-  const rubros = uniqueSorted(state.products.map((p) => p.Rubro));
+  const presentes = new Set(state.products.map((p) => p.Rubro));
+  const rubros = state.rubroOrder.filter((r) => presentes.has(r)); // orden de la planilla
   let categoriasFuente = state.products;
   if (state.rubro) categoriasFuente = categoriasFuente.filter((p) => p.Rubro === state.rubro);
   const categorias = uniqueSorted(categoriasFuente.map((p) => p.Categoria));
@@ -356,6 +399,23 @@ function groupByCategoria(products) {
   return groups;
 }
 
+/* Rubros en el orden de la planilla; dentro de cada rubro se respeta el orden de la planilla. */
+function groupByRubro(products) {
+  const map = new Map();
+  for (const p of products) {
+    const key = p.Rubro || "";
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(p);
+  }
+  const pos = (name) => {
+    const i = state.rubroOrder.indexOf(name);
+    return i === -1 ? Number.MAX_SAFE_INTEGER : i;
+  };
+  return [...map.entries()]
+    .map(([name, items]) => ({ name, rubro: "", items }))
+    .sort((a, b) => pos(a.name) - pos(b.name));
+}
+
 function placeholderSVG() {
   return `<svg width="44" height="44" viewBox="0 0 44 44" fill="none" aria-hidden="true">
     <rect x="8" y="12" width="28" height="22" rx="3" stroke="currentColor" stroke-width="1.8"/>
@@ -389,11 +449,11 @@ function renderCatalog() {
     return;
   }
   const hasCategorias = items.some((p) => p.Categoria);
-  if (!hasCategorias) {
+  const groups = hasCategorias ? groupByCategoria(items) : groupByRubro(items);
+  if (!groups.length || (groups.length === 1 && !groups[0].name)) {
     root.innerHTML = `<div class="grid">${items.map(renderCard).join("")}</div>`;
     return;
   }
-  const groups = groupByCategoria(items);
   root.innerHTML = groups
     .map((g) => {
       const count = g.items.length === 1 ? "1 producto" : `${g.items.length} productos`;
@@ -429,12 +489,12 @@ function renderCard(p) {
       <h3 class="card-name">${escapeHTML(p.Producto)}</h3>
       <p class="card-meta">${escapeHTML([p.Marca, p.Codigo].filter(Boolean).join(" · "))}</p>
       <div class="badges">${badges}</div>
-      <p class="card-price">${formatPrice(currentPrice(p))}</p>
+      <p class="card-price">${formatPrice(p.Precio)}</p>
     </div>
   </article>`;
 }
 
-/* ---------- negocio + lista ---------- */
+/* ---------- negocio ---------- */
 function waNumber(raw) {
   return String(raw || "").replace(/[^\d]/g, "");
 }
@@ -464,16 +524,6 @@ function renderNegocio() {
   }
 }
 
-function setList(list) {
-  if (!LISTS[list]) return;
-  state.list = list;
-  saveList();
-  document.querySelectorAll(".list-pill").forEach((btn) => {
-    btn.setAttribute("aria-checked", String(btn.dataset.list === list));
-  });
-  renderCatalog();
-}
-
 function tickUpdated() {
   const el = document.getElementById("actualizado");
   if (!state.lastLoadedAt) {
@@ -485,12 +535,12 @@ function tickUpdated() {
 
 /* ---------- init ---------- */
 function init() {
-  loadList();
   try {
+    // claves de versiones anteriores (carrito, sucursal, lista Minorista/Mayorista)
     localStorage.removeItem("catalogoDemo.carrito");
     localStorage.removeItem("catalogoDemo.sucursal");
+    localStorage.removeItem("catalogoDemo.lista");
   } catch {}
-  setList(state.list);
 
   document.getElementById("q").addEventListener("input", (e) => {
     state.query = e.target.value;
@@ -512,9 +562,6 @@ function init() {
   document.getElementById("solo-ofertas").addEventListener("change", (e) => {
     state.soloOfertas = e.target.checked;
     renderCatalog();
-  });
-  document.querySelectorAll(".list-pill").forEach((btn) => {
-    btn.addEventListener("click", () => setList(btn.dataset.list));
   });
 
   loadAll();

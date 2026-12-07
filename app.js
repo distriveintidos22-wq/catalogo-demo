@@ -379,7 +379,7 @@ function renderCatalog() {
   const total = state.products.length;
   if (!state.loadError) {
     status.className = "status";
-    const origen = state.source === "sheet" ? "desde la planilla" : "desde la muestra local";
+    const origen = state.source === "sheet" ? "desde la planilla" : "(datos guardados)";
     status.textContent = items.length === total
       ? `${total} productos ${origen}`
       : `${items.length} de ${total} productos ${origen}`;
@@ -454,7 +454,7 @@ function renderNegocio() {
     : n.pedido_minimo
       ? `Pedido mínimo: ${n.pedido_minimo}`
       : "";
-  document.getElementById("foot-aviso").textContent = n.aviso || "Datos de ejemplo para una muestra.";
+  document.getElementById("foot-aviso").textContent = n.aviso || "Precios sujetos a cambio sin previo aviso.";
   const waEl = document.getElementById("foot-whatsapp");
   const number = waNumber(n.whatsapp);
   if (number) {

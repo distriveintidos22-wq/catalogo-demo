@@ -450,9 +450,9 @@ function renderNegocio() {
   document.getElementById("foot-horario").textContent = n.horario ? `Horario: ${n.horario}` : "";
   const min = parsePrice(n.pedido_minimo);
   document.getElementById("foot-minimo").textContent = Number.isFinite(min)
-    ? `Pedido mínimo: ${formatPrice(min)}`
+    ? `Pedido mínimo para la entrega: ${formatPrice(min)}`
     : n.pedido_minimo
-      ? `Pedido mínimo: ${n.pedido_minimo}`
+      ? `Pedido mínimo para la entrega: ${n.pedido_minimo}`
       : "";
   document.getElementById("foot-aviso").textContent = n.aviso || "Precios sujetos a cambio sin previo aviso.";
   const waEl = document.getElementById("foot-whatsapp");

@@ -302,7 +302,7 @@ function mergePriceLists(mayorista, minorista) {
         Precio_Minorista: minOk ? minPrice : NaN,
         Stock: "Sí",
         Oferta: "No",
-        Foto: `fotos/${encodeURIComponent(m.Codigo)}.jpg?v=202612101307`,
+        Foto: `fotos/${encodeURIComponent(m.Codigo)}.jpg?v=202612101320`,
       });
     } else {
       skipped.push({ fila: m.row + 1, codigo: m.Codigo, producto: m.Producto });

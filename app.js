@@ -10,7 +10,14 @@
  * Si la planilla no responde se usan los archivos locales (productos.csv / negocio.csv).
  */
 /* Códigos que German pidió sacar del catálogo (siguen en la planilla). */
-const CODIGOS_OCULTOS = new Set(["1549", "59", "1547", "1550"]);
+const CODIGOS_OCULTOS = new Set(["1549", "59", "1547", "1550", "50"]);
+/* Compara códigos ignorando ceros a la izquierda en códigos numéricos ("050" = "50"). */
+const normalizarCodigo = (c) => {
+  const s = String(c == null ? "" : c).trim();
+  return /^\d+$/.test(s) ? s.replace(/^0+(?=\d)/, "") : s;
+};
+const CODIGOS_OCULTOS_NORM = new Set([...CODIGOS_OCULTOS].map(normalizarCodigo));
+const estaOculto = (c) => CODIGOS_OCULTOS.has(String(c == null ? "" : c).trim()) || CODIGOS_OCULTOS_NORM.has(normalizarCodigo(c));
 const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1EsS-QtIC9zFykkjClvFXfwsnRw1f-X1kCf6krQzsW0w/export?format=csv&gid=0";
 const SHEET_MINORISTA_CSV_URL = "https://docs.google.com/spreadsheets/d/1EsS-QtIC9zFykkjClvFXfwsnRw1f-X1kCf6krQzsW0w/export?format=csv&gid=1826029664";
 const SHEET_NEGOCIO_CSV_URL = "https://docs.google.com/spreadsheets/d/1OA-szh_6LR38sl342Am9U78bmAGlhyboYBBvQdVMezU/gviz/tq?tqx=out:csv&sheet=Negocio&headers=1";
@@ -279,7 +286,7 @@ function mergePriceLists(mayorista, minorista) {
   const skipped = [];
   const priceOk = (n) => Number.isFinite(n) && n > 0;
   for (const m of mayorista.items || []) {
-    if (CODIGOS_OCULTOS.has(String(m.Codigo).trim())) continue;
+    if (estaOculto(m.Codigo)) continue;
     let minPrice = NaN;
     const atPos = byPos.get(`${m.row}:${m.col}`);
     if (atPos && atPos.Codigo === m.Codigo) {
@@ -305,7 +312,7 @@ function mergePriceLists(mayorista, minorista) {
         Precio_Minorista: minOk ? minPrice : NaN,
         Stock: "Sí",
         Oferta: "No",
-        Foto: `fotos/${encodeURIComponent(m.Codigo)}.jpg?v=202612161226`,
+        Foto: `fotos/${encodeURIComponent(m.Codigo)}.jpg?v=202612161249`,
       });
     } else {
       skipped.push({ fila: m.row + 1, codigo: m.Codigo, producto: m.Producto });
